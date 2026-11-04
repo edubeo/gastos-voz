@@ -17,7 +17,7 @@
     <div id="status">Toca el micrófono y di tu gasto</div>
 
     <script>
-        const WEB_URL = "https://script.google.com/macros/s/AKfycbyV2tX0PXmeIfxQokfllG3td50GjQMX5zlXRbGLvT0l_l2exp1HhyGde9tLrepKWH5T2A/exec"; // Recuerda poner tu enlace real de Apps Script
+        const WEB_URL = "https://script.google.com/macros/s/AKfycbyhxD7FhQMBEn0W9kdtowF0m5iUSrVcE730AG-NAK-8z1O3L5U8riO5J5nG6yffnZwXrQ/exec"; // Recuerda poner tu enlace real de Apps Script
 
         function empezarDictado() {
             const recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
@@ -46,6 +46,9 @@
             if (/comida lj|jumbo|unimarc|vecino|bernardo|supermercado/i.test(texto)) return "Comida LJ";
             if (/farmacia|remedios|doctor|mirtha/i.test(texto)) return "Salud";
             if (/sodimac|casa/i.test(texto)) return "Casa";
+            if (/cabify|uber|vip|bip/i.test(texto)) return "Transporte";
+            if (/pato/i.test(texto)) return "Comunidad";
+            if (/salidas/i.test(texto)) return "Salidas";
             
             return "Voz";
         }
