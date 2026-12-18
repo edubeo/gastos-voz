@@ -5,266 +5,322 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dictar Gasto</title>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }
-        button { background: #2563eb; color: white; border: none; border-radius: 50px; width: 120px; height: 120px; font-size: 50px; display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 25px rgba(37,99,235,0.4); cursor: pointer; transition: transform 0.1s; }
-        button:active { transform: scale(0.95); }
-        #status { margin-top: 25px; font-size: 18px; text-align: center; padding: 0 20px; color: #94a3b8; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+        #micBtn { background: #2563eb; color: white; border: none; border-radius: 50px; width: 120px; height: 120px; font-size: 50px; display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 25px rgba(37,99,235,0.4); cursor: pointer; transition: transform 0.1s; }
+        #micBtn:active { transform: scale(0.95); }
+        #status { margin-top: 25px; font-size: 18px; text-align: center; white-space: pre-line; color: #94a3b8; }
+        #status.ok { color: #4ade80; }
+        #status.error { color: #f87171; }
+        .panel { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 12px; }
+        label { font-size: 14px; color: #94a3b8; display: flex; flex-direction: column; gap: 4px; }
+        input, select { font-size: 20px; padding: 10px; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: white; }
+        .fila { display: flex; gap: 10px; }
+        .fila button { flex: 1; font-size: 18px; padding: 14px; border: none; border-radius: 12px; color: white; cursor: pointer; }
+        .guardar { background: #16a34a; }
+        .secundario { background: #334155; }
+        .oculto { display: none !important; }
     </style>
 </head>
 <body>
 
+    <!-- Se muestra solo la primera vez (o si la clave está mala) -->
+    <div id="panelClave" class="panel oculto">
+        <label>Clave de la planilla (se guarda solo en este celular)
+            <input id="inputClave" type="password" autocomplete="off">
+        </label>
+        <div class="fila"><button class="guardar" onclick="guardarClave()">Guardar clave</button></div>
+    </div>
+
     <button id="micBtn" onclick="empezarDictado()">🎙️</button>
+
+    <!-- Confirmación: puedes corregir antes de enviar -->
+    <div id="panelConfirmar" class="panel oculto">
+        <label>Monto
+            <input id="inputMonto" type="number" inputmode="numeric" min="1">
+        </label>
+        <label>Concepto
+            <input id="inputConcepto" type="text">
+        </label>
+        <label>Categoría
+            <select id="inputCategoria"></select>
+        </label>
+        <div class="fila">
+            <button class="secundario" onclick="cancelar()">Cancelar</button>
+            <button class="guardar" id="btnGuardar" onclick="enviar()">Guardar</button>
+        </div>
+    </div>
+
     <div id="status">Toca el micrófono y di tu gasto</div>
 
     <script>
-        const WEB_URL = "https://script.google.com/macros/s/AKfycbyhxD7FhQMBEn0W9kdtowF0m5iUSrVcE730AG-NAK-8z1O3L5U8riO5J5nG6yffnZwXrQ/exec"; // Recuerda poner tu enlace real de Apps Script
+        const WEB_URL = "https://script.google.com/macros/s/AKfycbyhxD7FhQMBEn0W9kdtowF0m5iUSrVcE730AG-NAK-8z1O3L5U8riO5J5nG6yffnZwXrQ/exec";
 
+        // Debe ser la misma lista que está en el Apps Script
+        const CATEGORIAS = ["Snacks", "Gatos", "Ñoñeria", "Comida LJ", "Salud", "Casa", "Voz", "Transporte", "Salidas", "Comunidad", "Subs"];
+
+        const $ = (id) => document.getElementById(id);
+
+        function mostrarEstado(texto, tipo) {
+            $("status").textContent = texto;
+            $("status").className = tipo || "";
+        }
+
+        // ---------- Clave ----------
+        function obtenerClave() { return localStorage.getItem("gastosClave"); }
+
+        function pedirClave() {
+            $("panelClave").classList.remove("oculto");
+            $("micBtn").classList.add("oculto");
+            $("panelConfirmar").classList.add("oculto");
+        }
+
+        function guardarClave() {
+            const clave = $("inputClave").value.trim();
+            if (!clave) return;
+            localStorage.setItem("gastosClave", clave);
+            $("inputClave").value = "";
+            $("panelClave").classList.add("oculto");
+            // Si había un gasto esperando, vuelve a mostrarlo; si no, vuelve al micrófono
+            if ($("inputConcepto").value || $("inputMonto").value) {
+                $("panelConfirmar").classList.remove("oculto");
+                mostrarEstado("Clave guardada. Revisa y toca Guardar.");
+            } else {
+                $("micBtn").classList.remove("oculto");
+                mostrarEstado("Clave guardada. Toca el micrófono y di tu gasto");
+            }
+        }
+
+        // ---------- Dictado ----------
         function empezarDictado() {
-            const recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+            const Reconocedor = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!Reconocedor) {
+                mostrarEstado("Este navegador no permite dictar. Usa Chrome.", "error");
+                return;
+            }
+            const recognition = new Reconocedor();
             recognition.lang = 'es-CL';
             recognition.start();
-
-            document.getElementById("status").innerText = "Escuchando...";
+            mostrarEstado("Escuchando...");
 
             recognition.onresult = function(event) {
                 const textoDictado = event.results[0][0].transcript;
-                document.getElementById("status").innerText = "Procesando: " + textoDictado;
-                procesarYEnviar(textoDictado);
+                prepararConfirmacion(textoDictado);
             };
+            recognition.onerror = function() {
+                mostrarEstado("Error al escuchar. Inténtalo de nuevo.", "error");
+            };
+        }
 
-            recognition.onerror = function(event) {
-                document.getElementById("status").innerText = "Error al escuchar. Inténtalo de nuevo.";
-            };
+        function prepararConfirmacion(texto) {
+            const resultado = interpretarDictado(texto);
+            let concepto = resultado.concepto || texto;
+            $("inputMonto").value = resultado.monto > 0 ? resultado.monto : "";
+            $("inputConcepto").value = concepto;
+            $("inputCategoria").value = clasificarGasto(concepto);
+            $("micBtn").classList.add("oculto");
+            $("panelConfirmar").classList.remove("oculto");
+            mostrarEstado(resultado.monto > 0
+                ? "Escuché: \"" + texto + "\"\nRevisa y toca Guardar."
+                : "Escuché: \"" + texto + "\"\nNo entendí el monto, escríbelo.", resultado.monto > 0 ? "" : "error");
+        }
+
+        function cancelar() {
+            $("panelConfirmar").classList.add("oculto");
+            $("micBtn").classList.remove("oculto");
+            $("inputMonto").value = "";
+            $("inputConcepto").value = "";
+            mostrarEstado("Toca el micrófono y di tu gasto");
+        }
+
+        // ---------- Envío ----------
+        async function enviar() {
+            const monto = Math.round(Number($("inputMonto").value));
+            const concepto = $("inputConcepto").value.trim();
+            const categoria = $("inputCategoria").value;
+
+            if (!(monto > 0)) { mostrarEstado("Falta el monto.", "error"); return; }
+            if (!concepto) { mostrarEstado("Falta el concepto.", "error"); return; }
+
+            const clave = obtenerClave();
+            if (!clave) { pedirClave(); mostrarEstado("Primero escribe la clave."); return; }
+
+            $("btnGuardar").disabled = true;
+            mostrarEstado("Guardando...");
+
+            try {
+                // Se manda como texto simple para que Google acepte la petición desde otra página
+                const respuesta = await fetch(WEB_URL, {
+                    method: "POST",
+                    body: JSON.stringify({ concepto, monto, categoria, clave })
+                });
+                const datos = await respuesta.json();
+
+                if (datos.result === "success") {
+                    mostrarEstado("✓ Guardado\n" + concepto + " - $" + monto.toLocaleString("es-CL") + " [" + categoria + "]", "ok");
+                    $("panelConfirmar").classList.add("oculto");
+                    $("micBtn").classList.remove("oculto");
+                    $("inputMonto").value = "";
+                    $("inputConcepto").value = "";
+                } else if (datos.message === "clave") {
+                    localStorage.removeItem("gastosClave");
+                    pedirClave();
+                    mostrarEstado("La clave no coincide. Escríbela de nuevo.", "error");
+                } else {
+                    mostrarEstado("No se guardó: " + datos.message, "error");
+                }
+            } catch (e) {
+                // Sin internet o el script no respondió: los datos siguen en pantalla
+                mostrarEstado("No se guardó (¿sin internet?). Tus datos siguen aquí, intenta de nuevo.", "error");
+            } finally {
+                $("btnGuardar").disabled = false;
+            }
+        }
+
+        // ---------- Categorías ----------
+        // Busca palabras completas: así "pato" ya no calza dentro de "zapatos"
+        function tienePalabra(texto, palabras) {
+            const borde = "[^a-z0-9áéíóúüñ]";
+            return new RegExp("(^|" + borde + ")(" + palabras + ")(?=$|" + borde + ")", "i").test(texto);
         }
 
         function clasificarGasto(concepto) {
             const texto = concepto.toLowerCase();
-            
-            if (/snacks|dulces/i.test(texto)) return "Snacks";
-            if (/faunalandia|koshka|stana|vanya|premios/i.test(texto)) return "Gatos";
-            if (/gundam|3d|cartas|warhammer|figuras|pinturas/i.test(texto)) return "Ñoñeria";
-            if (/comida lj|jumbo|unimarc|vecino|bernardo|supermercado/i.test(texto)) return "Comida LJ";
-            if (/farmacia|remedios|doctor|mirtha/i.test(texto)) return "Salud";
-            if (/sodimac|casa/i.test(texto)) return "Casa";
-            if (/cabify|uber|vip|bip/i.test(texto)) return "Transporte";
-            if (/pato/i.test(texto)) return "Comunidad";
-            if (/salidas/i.test(texto)) return "Salidas";
-            
+
+            if (tienePalabra(texto, "snacks?|dulces?")) return "Snacks";
+            if (tienePalabra(texto, "faunalandia|koshka|stana|vanya|vania|premios?")) return "Gatos";
+            if (tienePalabra(texto, "gundam|3d|cartas?|warhammer|figuras?|pinturas?")) return "Ñoñeria";
+            if (tienePalabra(texto, "comida lj|jumbo|unimarc|vecino|bernardo|supermercado")) return "Comida LJ";
+            if (tienePalabra(texto, "farmacia|remedios?|doctor|mirtha")) return "Salud";
+            if (tienePalabra(texto, "sodimac|casa")) return "Casa";
+            if (tienePalabra(texto, "cabify|uber|vip|bip")) return "Transporte";
+            if (tienePalabra(texto, "pato")) return "Comunidad";
+            if (tienePalabra(texto, "salidas?")) return "Salidas";
+
             return "Voz";
         }
 
+        // ---------- Montos ----------
+        const numsText = {
+            'un': 1, 'uno': 1, 'dos': 2, 'tres': 3, 'cuatro': 4, 'cinco': 5,
+            'seis': 6, 'siete': 7, 'ocho': 8, 'nueve': 9, 'diez': 10,
+            'once': 11, 'doce': 12, 'trece': 13, 'catorce': 14, 'quince': 15,
+            'dieciséis': 16, 'dieciseis': 16, 'diecisiete': 17, 'dieciocho': 18, 'diecinueve': 19,
+            'veinte': 20, 'veintiún': 21, 'veintiun': 21, 'veintiuno': 21, 'veintidós': 22, 'veintidos': 22,
+            'veintitrés': 23, 'veintitres': 23, 'veinticuatro': 24, 'veinticinco': 25,
+            'veintiséis': 26, 'veintiseis': 26, 'veintisiete': 27, 'veintiocho': 28, 'veintinueve': 29,
+            'treinta': 30, 'cuarenta': 40, 'cincuenta': 50,
+            'sesenta': 60, 'setenta': 70, 'ochenta': 80, 'noventa': 90,
+            'cien': 100, 'ciento': 100, 'doscientos': 200, 'trescientos': 300,
+            'cuatrocientos': 400, 'quinientos': 500, 'seiscientos': 600,
+            'setecientos': 700, 'ochocientos': 800, 'novecientos': 900
+        };
+
+        function esNumeroEscrito(w) { return !/[a-záéíóúñ]/i.test(w) && w.replace(/[^0-9]/g, '').length > 0; }
+
         function interpretarDictado(textoCompleto) {
             let t = textoCompleto.toLowerCase().trim();
+            let palabrasArr = t.split(/\s+/);
 
-            const numsText = {
-                'un': 1, 'uno': 1, 'dos': 2, 'tres': 3, 'cuatro': 4, 'cinco': 5, 
-                'seis': 6, 'siete': 7, 'ocho': 8, 'nueve': 9, 'diez': 10,
-                'once': 11, 'doce': 12, 'trece': 13, 'catorce': 14, 'quince': 15,
-                'dieciséis': 16, 'dieciseis': 16, 'diecisiete': 17, 'dieciocho': 18, 'diecinueve': 19,
-                'veinte': 20, 'treinta': 30, 'cuarenta': 40, 'cincuenta': 50,
-                'sesenta': 60, 'setenta': 70, 'ochenta': 80, 'noventa': 90,
-                'cien': 100, 'ciento': 100, 'doscientos': 200, 'trescientos': 300, 
-                'cuatrocientos': 400, 'quinientos': 500, 'seiscientos': 600, 
-                'setecientos': 700, 'ochocientos': 800, 'novecientos': 900
-            };
-
-            let palabrasArr = t.split(" ");
-
-            // REGLA 1: Detección de salto de cientos sin usar "mil" (Ej: "vania ciento diez quinientos")
-            let firstNumIndex = -1;
-            for(let i = 0; i < palabrasArr.length; i++) {
-                if(numsText[palabrasArr[i]]) {
-                    firstNumIndex = i;
-                    break;
-                }
-            }
-
+            // REGLA 1: cientos sin "mil" (Ej: "vania ciento diez quinientos" = 110.500)
+            let firstNumIndex = palabrasArr.findIndex(w => numsText[w]);
             if (firstNumIndex !== -1) {
                 let numWords = [];
-                for(let i = firstNumIndex; i < palabrasArr.length; i++) {
-                    if(numsText[palabrasArr[i]]) numWords.push(numsText[palabrasArr[i]]);
+                for (let i = firstNumIndex; i < palabrasArr.length; i++) {
+                    if (numsText[palabrasArr[i]]) numWords.push(numsText[palabrasArr[i]]);
                     else break;
                 }
-                
                 if (numWords.length >= 2) {
-                    let miles = 0;
-                    let current = 0;
-
-                    for(let i = 0; i < numWords.length; i++) {
-                        if (i > 0 && numWords[i] >= 100 && numWords[i-1] < 100) {
-                            miles = current;
-                            current = numWords[i];
-                        } 
-                        else if (i > 0 && numWords[i] >= 100 && numWords[i-1] >= 100) {
+                    let miles = 0, current = 0;
+                    for (let i = 0; i < numWords.length; i++) {
+                        if (i > 0 && numWords[i] >= 100) {
                             miles = current;
                             current = numWords[i];
                         } else {
                             current += numWords[i];
                         }
                     }
-                    
                     if (miles > 0) {
-                        let montoCalculado = (miles * 1000) + current;
                         palabrasArr.splice(firstNumIndex, numWords.length);
-                        return { monto: montoCalculado, concepto: palabrasArr.join(" ").trim() };
+                        return { monto: miles * 1000 + current, concepto: palabrasArr.join(" ").trim() };
                     }
                 }
             }
 
-            // REGLA 2: Escáner universal con ancla en "mil" (Ej: "vania once mil nueve noventa")
+            // REGLA 2: con "mil" (Ej: "vania once mil nueve noventa" = 11.990)
             let idxMil = palabrasArr.indexOf("mil");
             if (idxMil >= 0) {
                 let leftNumStart = idxMil;
                 let miles = 0;
-                
-                if (idxMil === 0) {
-                    miles = 1; // Para cuando dicen "mil dos"
-                } else {
-                    for (let i = idxMil - 1; i >= 0; i--) {
-                        let w = palabrasArr[i];
-                        if (numsText[w]) {
-                            miles += numsText[w];
-                            leftNumStart = i;
-                        } else if (!isNaN(parseFloat(w.replace(/[^0-9]/g, ''))) && !/[a-zA-Z]/.test(w)) {
-                            miles += parseFloat(w.replace(/[^0-9]/g, ''));
-                            leftNumStart = i;
-                        } else if (w === "y") {
-                            leftNumStart = i; 
-                        } else {
-                            break; 
-                        }
-                    }
+                for (let i = idxMil - 1; i >= 0; i--) {
+                    let w = palabrasArr[i];
+                    if (numsText[w]) { miles += numsText[w]; leftNumStart = i; }
+                    else if (esNumeroEscrito(w)) { miles += parseFloat(w.replace(/[^0-9]/g, '')); leftNumStart = i; }
+                    else if (w === "y") { leftNumStart = i; }
+                    else break;
                 }
+                // "mil" solo, esté donde esté (Ej: "farmacia mil quinientos" = 1.500)
+                if (miles === 0) { miles = 1; leftNumStart = idxMil; }
 
-                if (miles > 0) {
-                    let rightWords = palabrasArr.slice(idxMil + 1);
-                    let rightSum = 0;
-                    let wordsUsedRight = 0;
-
-                    for (let i = 0; i < rightWords.length; i++) {
-                        let w = rightWords[i];
-                        if (numsText[w] !== undefined) {
-                            // Regla chilena: si la primera palabra post-mil es del 1 al 9, es centena
-                            if (wordsUsedRight === 0 && numsText[w] >= 1 && numsText[w] <= 9) {
-                                rightSum += numsText[w] * 100;
-                            } else {
-                                rightSum += numsText[w];
-                            }
-                            wordsUsedRight++;
-                        } else if (!isNaN(parseFloat(w.replace(/[^0-9]/g, ''))) && !/[a-zA-Z]/.test(w)) {
-                            rightSum += parseFloat(w.replace(/[^0-9]/g, ''));
-                            wordsUsedRight++;
-                        } else if (w === "y") {
-                            wordsUsedRight++;
-                        } else {
-                            break;
-                        }
-                    }
-
-                    let montoCalculado = (miles * 1000) + rightSum;
-                    let totalWordsToRemove = (idxMil - leftNumStart) + 1 + wordsUsedRight;
-                    palabrasArr.splice(leftNumStart, totalWordsToRemove);
-                    return { monto: montoCalculado, concepto: palabrasArr.join(" ").trim() };
+                let rightWords = palabrasArr.slice(idxMil + 1);
+                let rightSum = 0, wordsUsedRight = 0;
+                for (let i = 0; i < rightWords.length; i++) {
+                    let w = rightWords[i];
+                    if (numsText[w] !== undefined) {
+                        // Regla chilena: si la primera palabra después de "mil" es del 1 al 9, son cientos
+                        if (wordsUsedRight === 0 && numsText[w] >= 1 && numsText[w] <= 9) rightSum += numsText[w] * 100;
+                        else rightSum += numsText[w];
+                        wordsUsedRight++;
+                    } else if (esNumeroEscrito(w)) {
+                        rightSum += parseFloat(w.replace(/[^0-9]/g, ''));
+                        wordsUsedRight++;
+                    } else if (w === "y") {
+                        wordsUsedRight++;
+                    } else break;
                 }
+                let totalWordsToRemove = (idxMil - leftNumStart) + 1 + wordsUsedRight;
+                palabrasArr.splice(leftNumStart, totalWordsToRemove);
+                return { monto: miles * 1000 + rightSum, concepto: palabrasArr.join(" ").trim() };
             }
 
-            // REGLA 3: REGLA MATEMÁTICA DEFINITIVA (Maneja transcripciones puras de celular como "vania 11.990")
-            let palabras = t.split(" ");
-            let indicesNumeros = [];
-
-            palabras.forEach((palabra, index) => {
-                // Limpiador agresivo: borra puntos y comas, pero ignora letras para no romper palabras como "ps5"
-                let limpia = palabra.replace(/[^0-9]/g, '');
-                if (limpia.length > 0 && !/[a-zA-Z]/.test(palabra)) {
-                    indicesNumeros.push({index: index, valor: limpia});
+            // REGLA 3: números con cifras (Ej: "vania 11.990" o "vania 11 990")
+            // Solo junta bloques seguidos si el siguiente tiene 3 cifras ("11 990" sí, "2 5000" no).
+            // Si hay varios números, se queda con el más grande ("2 cervezas 5000" = 5.000).
+            let grupos = [];
+            for (let i = 0; i < palabrasArr.length; i++) {
+                if (!esNumeroEscrito(palabrasArr[i])) continue;
+                let cifras = palabrasArr[i].replace(/[^0-9]/g, '');
+                let largo = 1;
+                while (i + largo < palabrasArr.length && esNumeroEscrito(palabrasArr[i + largo])
+                       && palabrasArr[i + largo].replace(/[^0-9]/g, '').length === 3) {
+                    cifras += palabrasArr[i + largo].replace(/[^0-9]/g, '');
+                    largo++;
                 }
-            });
-
-            let monto = 0;
-            let palabrasConcepto = [...palabras];
-
-            if (indicesNumeros.length > 0) {
-                let startIndex = indicesNumeros[0].index;
-                let combinado = indicesNumeros[0].valor;
-                let wordsToRemove = 1;
-
-                // Junta bloques si el celular los separó (ej: "11 990")
-                for (let i = 1; i < indicesNumeros.length; i++) {
-                    if (indicesNumeros[i].index === indicesNumeros[i-1].index + 1) {
-                        combinado += indicesNumeros[i].valor;
-                        wordsToRemove++;
-                    } else {
-                        break;
-                    }
-                }
-
-                let valorNumerico = parseFloat(combinado);
-                
-                if (valorNumerico >= 1000) {
-                    let miles = Math.floor(valorNumerico / 1000) * 1000; 
-                    let resto = valorNumerico % 1000;                    
-                    
-                    // Solo aplica regla chilena de multiplicar x100 si el resto es de 1 a 9 exactos
-                    if (resto >= 1 && resto <= 9) {
-                        monto = miles + (resto * 100);
-                    } else {
-                        monto = valorNumerico; 
-                    }
-                } else {
-                    monto = valorNumerico;
-                }
-                
-                palabrasConcepto.splice(startIndex, wordsToRemove);
+                grupos.push({ inicio: i, largo: largo, valor: parseFloat(cifras) });
+                i += largo - 1;
             }
 
-            return {
-                monto: monto,
-                concepto: palabrasConcepto.join(" ").trim()
-            };
+            if (grupos.length === 0) return { monto: 0, concepto: t };
+
+            let mejor = grupos.reduce((a, b) => b.valor > a.valor ? b : a);
+            let monto = mejor.valor;
+            // Regla chilena: "2005" dicho como "dos mil cinco" = 2.500
+            if (monto >= 1000) {
+                let resto = monto % 1000;
+                if (resto >= 1 && resto <= 9) monto = monto - resto + resto * 100;
+            }
+            palabrasArr.splice(mejor.inicio, mejor.largo);
+            return { monto: monto, concepto: palabrasArr.join(" ").trim() };
         }
 
-        function procesarYEnviar(texto) {
-            let resultado = interpretarDictado(texto);
-            let monto = resultado.monto;
-            let concepto = resultado.concepto;
-
-            if (!concepto && monto > 0) {
-                concepto = texto; 
-            }
-
-            let categoria = clasificarGasto(concepto);
-
-            const form = document.createElement('form');
-            form.method = 'POST';
-            form.action = WEB_URL;
-            form.target = 'hidden_iframe';
-
-            const payload = {
-                concepto: concepto,
-                monto: monto,
-                categoria: categoria
-            };
-
-            const input = document.createElement('input');
-            input.type = 'hidden';
-            input.name = 'data';
-            input.value = JSON.stringify(payload);
-            form.appendChild(input);
-
-            let iframe = document.getElementById('hidden_iframe');
-            if (!iframe) {
-                iframe = document.createElement('iframe');
-                iframe.name = 'hidden_iframe';
-                iframe.style.display = 'none';
-                document.body.appendChild(iframe);
-            }
-
-            document.body.appendChild(form);
-            form.submit();
-            document.body.removeChild(form);
-
-            document.getElementById("status").innerText = `¡Enviado!\n${concepto} - $${monto} [${categoria}]`;
-            setTimeout(() => { window.close(); }, 2000);
+        // ---------- Inicio ----------
+        CATEGORIAS.forEach(c => {
+            const op = document.createElement("option");
+            op.value = c; op.textContent = c;
+            $("inputCategoria").appendChild(op);
+        });
+        if (!obtenerClave()) {
+            pedirClave();
+            mostrarEstado("Primera vez: escribe la clave que pusiste en el Apps Script.");
         }
     </script>
 </body>
